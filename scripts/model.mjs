@@ -25,6 +25,21 @@ export function resources(actor) {
 	};
 }
 
+/**
+ * Out of the fight: marked defeated, or an enemy at 0 HP. Heroes at 0 HP still choose to surrender or sacrifice,
+ * so only marking them defeated takes them out.
+ */
+export function isOut(c) {
+	if (!c) return true;
+	if (c.isDefeated) return true;
+	return c.faction === HOSTILE && c.actor?.type !== 'character' && resources(c.actor).hp <= 0;
+}
+
+/** Still has a turn this round and is able to take it */
+export function canAct(combat, c, left = combat?.countTurnsLeft?.() ?? {}) {
+	return num(left[c.id]) > 0 && !isOut(c);
+}
+
 export function statusList(actor) {
 	const out = [];
 	const set = actor?.statuses instanceof Set ? actor.statuses : new Set();
@@ -257,9 +272,11 @@ export function phaseOf(combat) {
 	const active = combat.combatant;
 	if (active) return active.faction === FRIENDLY ? 'command' : 'foe-act';
 	const left = combat.countTurnsLeft?.() ?? {};
-	const any = combatantsOf(combat).some((c) => num(left[c.id]) > 0 && !(combat.settings?.skipDefeated && c.isDefeated));
-	if (!any) return 'end';
-	const f = combat.getCurrentTurn?.() ?? combat.determineNextTurn?.();
+	const ready = combatantsOf(combat).filter((c) => canAct(combat, c, left));
+	if (!ready.length) return 'end';
+	let f = combat.getCurrentTurn?.() ?? combat.determineNextTurn?.();
+	// Project FU still counts the turns of enemies at 0 HP, so when only they are left on one side, the other side goes
+	if (!ready.some((c) => c.faction === f)) f = f === HOSTILE ? FRIENDLY : HOSTILE;
 	return f === HOSTILE ? 'foe-pick' : 'pick';
 }
 

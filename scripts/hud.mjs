@@ -3,6 +3,7 @@ import { Clocks } from './clocks.mjs';
 import { sfx } from './sfx.mjs';
 import { alterStory, canInvoke, inventoryMenu, invoke, lastCheck, pullOut, ultimaEscape, ultimaRecovery, useConsumable } from './points.mjs';
 import {
+	canAct,
 	FRIENDLY,
 	HOSTILE,
 	actorKey,
@@ -732,7 +733,7 @@ export class BattleUI {
 	#foePick(combat) {
 		const left = combat.countTurnsLeft?.() ?? {};
 		const last = lastFoeId(combat);
-		const foes = combatantsOf(combat).filter((c) => c.faction === HOSTILE && (left[c.id] ?? 0) > 0 && !(combat.settings?.skipDefeated && c.isDefeated));
+		const foes = combatantsOf(combat).filter((c) => c.faction === HOSTILE && canAct(combat, c, left));
 		const others = foes.filter((c) => c.id !== last).length;
 		const rows = foes
 			.map((c) => {
@@ -1152,6 +1153,7 @@ export class BattleUI {
 		const c = this.combat?.combatants.get(cid);
 		if (!c) return;
 		this.state.target = cid;
+		this.targetedAt = Date.now(); // a chosen target, not one a module restored (see main.mjs)
 		const tok = canvas?.tokens?.get?.(c.tokenId);
 		if (tok) {
 			try {

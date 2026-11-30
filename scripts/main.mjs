@@ -242,24 +242,57 @@ Hooks.on('combatStart', () => {
  * Each client drops its own targets when the acting combatant changes, so the last turn's targets don't carry over.
  * The battle screen's own remembered target goes too: Attack, Hinder and Study re-target it when nothing is
  * targeted, which used to bring last turn's target straight back.
+ *
+ * Some targeting modules put targets back on their own: they remember each token's targets and restore them when the
+ * token is selected again, or re-target a moment after the turn starts. So for a short while after the turn changes
+ * any new target is dropped, and for the rest of the turn a dropped target that comes back the instant a token is
+ * selected is dropped again. Targets picked on purpose (a click, or the battle screen's target panel) are kept.
  */
+const SETTLE_MS = 1200; // targets arriving this soon after a turn change are another module's doing
+const RESTORE_MS = 250; // a dropped target coming back this soon after a token is selected is a restore
+let settleUntil = 0;
+let lastControl = 0;
+let dropped = new Set(); // token ids released at this turn's change
+
 function clearTargets() {
 	ui2.state.target = null;
+	dropped = new Set([...(game.user.targets ?? [])].map((t) => t.id));
+	settleUntil = Date.now() + SETTLE_MS;
+	releaseAll();
+	// and again once other modules have reacted to the turn change
+	for (const ms of [200, SETTLE_MS]) setTimeout(releaseAll, ms);
+}
+
+function releaseAll() {
 	if (!game.user.targets?.size) return;
+	for (const t of game.user.targets) dropped.add(t.id);
 	try {
 		if (canvas?.tokens?.setTargets) canvas.tokens.setTargets([]);
+		else game.user.updateTokenTargets?.([]);
 	} catch (err) {
 		console.warn(`${MODULE_ID} | could not clear targets`, err);
 	}
 	// older cores, or a token the layer call missed (hidden, on another scene): release them one by one
-	for (const t of [...(game.user.targets ?? [])]) {
-		try {
-			t.setTarget(false, { releaseOthers: false, groupSelection: true });
-		} catch (err) {
-			console.warn(`${MODULE_ID} | could not clear a target`, err);
-		}
+	for (const t of [...(game.user.targets ?? [])]) release(t);
+}
+
+function release(token) {
+	try {
+		token.setTarget(false, { releaseOthers: false, groupSelection: true });
+	} catch (err) {
+		console.warn(`${MODULE_ID} | could not clear a target`, err);
 	}
 }
+
+Hooks.on('controlToken', () => (lastControl = Date.now()));
+Hooks.on('targetToken', (user, token, targeted) => {
+	if (user !== game.user || !targeted || setting('clearTargetsOnTurn') === false) return;
+	const now = Date.now();
+	if (now - (ui2.targetedAt ?? 0) < RESTORE_MS) return; // the battle screen's target panel
+	const settling = now < settleUntil;
+	const restored = dropped.has(token.id) && now - lastControl < RESTORE_MS;
+	if (settling || restored) setTimeout(() => release(token), 0);
+});
 
 const lastActor = new Map();
 Hooks.on('updateCombat', (combat, changed) => {
